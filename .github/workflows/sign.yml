@@ -1,0 +1,65 @@
+name: Sign ZhiYao Dylibs (macOS)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    name: Ad-hoc sign patched dylibs
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version || true
+          codesign --version || true
+
+      - name: Codesign (ad-hoc) and verify
+        run: |
+          set -euo pipefail
+          mkdir -p signed
+          cp dist/invite.dylib signed/invite.dylib
+          cp dist/reset.dylib signed/reset.dylib
+          for f in signed/invite.dylib signed/reset.dylib; do
+            echo "=== $f ==="
+            codesign --remove-signature "$f" || true
+            codesign --force --sign - --timestamp=none "$f"
+            codesign --verify --strict --verbose=4 "$f"
+            codesign -dv --verbose=4 "$f" 2>&1 || true
+          done
+          file signed/invite.dylib signed/reset.dylib
+          cd signed
+          zip -9 ../zhiyao_signed_dylibs.zip invite.dylib reset.dylib
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhiyao-signed-dylibs
+          path: |
+            zhiyao_signed_dylibs.zip
+            signed/invite.dylib
+            signed/reset.dylib
+
+      - name: Publish to Release (tag or v1.0.0)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          name: 闪连知遥定制插件 v1.0.0
+          body: |
+            闪连 4.5.7 注入插件「知遥定制版」签名产物：
+            - `invite.dylib` → 原名 `闪连自动填写邀请码.dylib`（JBAutoFill → ZhiYaoTool，UI 改为知遥助手）
+            - `reset.dylib` → 原名 `重置插件.dylib`（LibXinJi → ZhiYaoUI，UI 改为知遥工具）
+            以 ad-hoc 方式重签，可用于替换注入包内对应 dylib。
+          files: |
+            zhiyao_signed_dylibs.zip
+            signed/invite.dylib
+            signed/reset.dylib
